@@ -25,17 +25,17 @@ async def test_archive_and_reset_titles_current_session_then_uses_gateway_bounda
     source = _source()
     event = MessageEvent(text="/nova A estrela", source=source, message_id="m1")
     entry = SimpleNamespace(session_id="session-current")
-    session_db = SimpleNamespace(set_session_title=AsyncMock(return_value=True))
+    sessions = SimpleNamespace(set_title=AsyncMock(return_value=True))
     runner = SimpleNamespace(
         async_session_store=SimpleNamespace(get_or_create_session=AsyncMock(return_value=entry)),
-        _session_db=session_db,
+        persistence=SimpleNamespace(aio=SimpleNamespace(sessions=sessions)),
         _handle_reset_command=AsyncMock(),
     )
 
     context = GatewayPluginCommandContext(runner, event, source)
     await context.archive_and_reset("A estrela")
 
-    session_db.set_session_title.assert_awaited_once_with("session-current", "A estrela")
+    sessions.set_title.assert_awaited_once_with("session-current", "A estrela")
     reset_event = runner._handle_reset_command.await_args.args[0]
     assert reset_event.text == "/new"
     assert event.text == "/nova A estrela"
