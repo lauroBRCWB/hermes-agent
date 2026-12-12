@@ -858,6 +858,7 @@ Multi-agent, multi-project collaboration board. Each install can host many board
 | `unlink <parent> <child>` | Remove a dependency. |
 | `claim <id>` | Atomically claim a ready task. Prints resolved workspace path. |
 | `comment <id> "<text>"` | Append a comment. The next worker that claims the task reads it as part of its `kanban_show()` response. |
+| `respond <id> "<text>"` | Atomically comment on and archive a blocked, unclaimed, unlinked task, but only if it is still at the decision revision you saw (the `revision` field of `show --json`). Flags: `--action comment_archive` (required; the only action), `--expected-revision <sha256>` (required), `--author`, `--json`. An exact replay is idempotent; a stale revision exits 3 with no change. |
 | `complete <id>` | Mark task done. Flags: `--result`, `--summary`, `--metadata`. |
 | `block <id> "<reason>"` | Mark task blocked for human input. Also appends the reason as a comment. |
 | `request-review <id>` | Move a task to `review` with a reviewer handoff — NOT a block. Flags: `--summary`, `--metadata`, `--reviewer` (reassigns before review dispatch). |

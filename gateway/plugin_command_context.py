@@ -27,7 +27,7 @@ class GatewayPluginCommandContext:
     guards.
     """
 
-    def __init__(self, runner, event, source: "SessionSource") -> None:
+    def __init__(self, runner, event, source: SessionSource) -> None:
         self._runner = runner
         self._event = event
         self._source = source

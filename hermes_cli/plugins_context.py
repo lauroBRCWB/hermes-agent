@@ -552,7 +552,9 @@ class PluginContext(PluginCapabilityCtxMixin, PluginIdleTaskCtxMixin):
         handler must then return promptly and leave the running turn alone. ``gateway_context=True``
         is for a messaging-gateway handler that needs the current conversation's sanctioned reset /
         resume operations: it is then called ``fn(raw_args, gateway_context)`` with a
-        :class:`gateway.plugin_command_context.GatewayPluginCommandContext` (never the runner)."""
+        :class:`gateway.plugin_command_context.GatewayPluginCommandContext` (never the runner).
+        Such a handler must be ``async``: the context's operations are coroutines, and a sync
+        handler runs on the gateway's executor thread where it cannot await them."""
         clean = name.lower().strip().lstrip("/").replace(" ", "-")
         if not clean:
             _facade().logger.warning("Plugin '%s' tried to register a command with an empty name.", self.manifest.name)

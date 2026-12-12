@@ -283,6 +283,14 @@ _SPECS = [
         _arg("--author", help="Author name (default: $HERMES_PROFILE or 'user')"),
         _arg("--max-len", type=int, help="Trim the stored comment body to this many characters"),
     ], help="Append a comment"),
+    _cmd("respond", [
+        _TASK_ID,
+        _arg("text", help="Exact response comment body"),
+        _arg("--action", required=True, choices=["comment_archive"], help="Atomic response action"),
+        _arg("--expected-revision", required=True, help="Opaque SHA256 decision revision"),
+        _arg("--author", help="Author name (default: current profile)"),
+        _json_flag(),
+    ], help="Atomically comment and archive an unlinked blocked task at its decision revision"),
     _cmd("attach", [
         _TASK_ID,
         _arg("path", help="Path to the local file to attach"),

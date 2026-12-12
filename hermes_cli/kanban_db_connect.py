@@ -1027,6 +1027,8 @@ def _migrate_add_optional_columns(conn: sqlite3.Connection) -> None:
     # Build after the legacy event-table rebuild so upgrades keep this index too.
     conn.execute("CREATE INDEX IF NOT EXISTS idx_events_non_heartbeat "
                  "ON task_events(task_id, id) WHERE kind != 'heartbeat'")
+    from hermes_cli.kanban_db_revision import install_revision_schema
+    install_revision_schema(conn)
 
 
 def _backfill_legacy_inflight_runs(conn: sqlite3.Connection) -> None:

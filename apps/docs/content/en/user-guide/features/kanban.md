@@ -972,6 +972,8 @@ hermes kanban link <parent_id> <child_id>
 hermes kanban unlink <parent_id> <child_id>
 hermes kanban claim <id> [--ttl SECONDS]
 hermes kanban comment <id> "<text>" [--author NAME]
+hermes kanban respond <id> "<text>" --action comment_archive \
+        --expected-revision <sha256> [--author NAME] [--json]  # comment+archive a blocked task iff unchanged (stale -> exit 3)
 
 # Bulk verbs — accept multiple ids:
 hermes kanban complete <id>... [--result "..."] [--force]
