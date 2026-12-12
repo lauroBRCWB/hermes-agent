@@ -49,7 +49,7 @@ async def test_an_opted_in_plugin_command_runs_on_the_busy_fast_path(sidecar):
     """Telegram's underscored spelling included; the default command falls through untouched."""
     runner = object.__new__(gateway_run.GatewayRunner)
     runner.config = None
-    runner._hm_run_plugin_handler = AsyncMock(side_effect=lambda handler, event, source: handler("x"))
+    runner._hm_run_plugin_handler = AsyncMock(side_effect=lambda handler, event, source, **_kw: handler("x"))
     opted, default = _event("/side_look x"), _event("/later x")
     assert await runner._hm_busy_slash_or_photo(opted, opted.source, "k") == (True, "side: x")
     assert await runner._hm_busy_slash_or_photo(default, default.source, "k") == (False, None)
@@ -69,7 +69,7 @@ def _busy_runner():
     runner._route_plaintext_approval_while_busy = AsyncMock(return_value=False)
     runner._delivery_adapter_for = lambda source: object()
     runner._busy_skill_turn = AsyncMock(return_value=(False, None))
-    runner._hm_run_plugin_handler = AsyncMock(side_effect=lambda handler, event, source: handler("x"))
+    runner._hm_run_plugin_handler = AsyncMock(side_effect=lambda handler, event, source, **_kw: handler("x"))
     runner.replies = []
     runner._send_busy_reply = AsyncMock(side_effect=lambda event, adapter, text: runner.replies.append(text))
     return runner
