@@ -21,6 +21,7 @@ from hermes_cli import kanban_db_connect as kbc
 from hermes_cli import kanban_db_dispatch as kbd
 from hermes_cli import kanban_db_workspace as kbw
 from hermes_cli import kanban_db_notify as kbn
+from hermes_cli import kanban_db_revision as kbr
 from hermes_cli import kanban_swarm as ks
 from hermes_cli import kanban_workflow
 from hermes_cli.kanban_output import (
@@ -483,7 +484,7 @@ def _cmd_show(args: argparse.Namespace) -> int:
         task = kb.get_task(conn, args.task_id)
         if not task:
             return _err(f"no such task: {args.task_id}")
-        revision = kb.task_decision_revision(conn, args.task_id)
+        revision = kbr.task_decision_revision(conn, args.task_id)
         comments = kb.list_comments(conn, args.task_id)
         events = kb.list_events(conn, args.task_id)
         parents = kb.parent_ids(conn, args.task_id)
@@ -1148,14 +1149,13 @@ def _cmd_archive(args: argparse.Namespace) -> int:
 
 
 def _cmd_respond(args: argparse.Namespace) -> int:
-    from hermes_cli.kanban_db_revision import StaleDecisionRevision
     try:
         with kbc.connect_closing() as conn:
-            receipt = kb.respond_task(
+            receipt = kbr.respond_task(
                 conn, args.task_id, args.author or _profile_author(),
                 args.text, args.expected_revision,
             )
-    except StaleDecisionRevision as exc:
+    except kbr.StaleDecisionRevision as exc:
         return _err(f"kanban: {exc}", 3)
     if not _json_out(args, receipt):
         print(f"Responded and archived {args.task_id} (revision {receipt['revision']})")

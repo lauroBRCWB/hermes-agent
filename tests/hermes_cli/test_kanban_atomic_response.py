@@ -14,6 +14,7 @@ import pytest
 
 from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_db_connect as kbc
+from hermes_cli import kanban_db_revision as kbr
 from hermes_cli.kanban_db_revision import StaleDecisionRevision
 
 
@@ -77,13 +78,13 @@ def snapshot(conn):
 
 
 def respond(conn, revision, body="  Exact response  "):
-    return kb.respond_task(conn, "t_one", "owner", body, revision)
+    return kbr.respond_task(conn, "t_one", "owner", body, revision)
 
 
 def test_exact_success_replay_conflict_and_intervening_change(board):
     _, conn = board
     revision = consumer_revision(conn)
-    assert kb.task_decision_revision(conn, "t_one") == revision
+    assert kbr.task_decision_revision(conn, "t_one") == revision
     receipt = respond(conn, revision)
     assert receipt["ok"] is True and receipt["status"] == "archived" and not receipt["replayed"]
     assert receipt["revision"] == consumer_revision(conn)
@@ -115,21 +116,24 @@ def test_replay_after_comment_change_and_hard_delete(board):
     assert conn.execute("SELECT count(*) FROM task_response_receipts WHERE task_id='t_one'").fetchone()[0] == 0
 
 
+# One mutation per covered relation of the task's own aggregate; links are built inline.
+_DIRECT_CHANGES = {
+    "task": "UPDATE tasks SET title='changed' WHERE id='t_one'",
+    "comment": "INSERT INTO task_comments(task_id,author,body,created_at) VALUES('t_one','a','b',1)",
+    "event": "INSERT INTO task_events(task_id,kind,created_at) VALUES('t_one','changed',1)",
+    "run": "INSERT INTO task_runs(task_id,status,started_at,ended_at) VALUES('t_one','done',1,2)",
+    "attachment": "INSERT INTO task_attachments(task_id,filename,content_type,size,stored_path,created_at) "
+                  "VALUES('t_one','x','text/plain',1,'disposable',1)",
+}
+
+
 @pytest.mark.parametrize("change", ["task", "comment", "event", "run", "attachment", "link", "linked-task"])
 def test_consumer_revision_scope_and_stale_no_effect(board, change):
     _, conn = board
     revision = consumer_revision(conn)
-    if change == "task":
-        conn.execute("UPDATE tasks SET title='changed' WHERE id='t_one'")
-    elif change == "comment":
-        conn.execute("INSERT INTO task_comments(task_id,author,body,created_at) VALUES('t_one','a','b',1)")
-    elif change == "event":
-        conn.execute("INSERT INTO task_events(task_id,kind,created_at) VALUES('t_one','changed',1)")
-    elif change == "run":
-        conn.execute("INSERT INTO task_runs(task_id,status,started_at,ended_at) VALUES('t_one','done',1,2)")
-    elif change == "attachment":
-        conn.execute("INSERT INTO task_attachments(task_id,filename,content_type,size,stored_path,created_at) "
-                     "VALUES('t_one','x','text/plain',1,'disposable',1)")
+    direct = _DIRECT_CHANGES.get(change)
+    if direct is not None:
+        conn.execute(direct)
     else:
         conn.execute("INSERT INTO tasks(id,title,status,created_at) VALUES('t_other','Other','done',1)")
         conn.execute("INSERT INTO task_links(parent_id,child_id) VALUES('t_one','t_other')")
@@ -231,19 +235,52 @@ def test_real_cli_argv_success_stale_and_replay(board):
             "--author", "owner", "--json", "t_one", "  Exact response  "]
     env = {**os.environ, "HERMES_KANBAN_DB": str(path), "HERMES_HOME": str(path.parent)}
     show = subprocess.run([sys.executable, "-m", "hermes_cli.main", "kanban", "--board", "default",
-                           "show", "--json", "t_one"], env=env, capture_output=True, text=True, timeout=30)
+                           "show", "--json", "t_one"], env=env, capture_output=True, text=True, timeout=30, check=False)
     assert show.returncode == 0, show.stderr
     assert json.loads(show.stdout)["task"]["revision"] == revision
-    success = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=30)
+    success = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=30, check=False)
     assert success.returncode == 0, success.stderr
     result = json.loads(success.stdout)
     assert result["ok"] is True and result["status"] == "archived"
     after = snapshot(conn)
-    replay = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=30)
+    replay = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=30, check=False)
     assert replay.returncode == 0 and json.loads(replay.stdout)["replayed"] is True
     assert snapshot(conn) == after
     wrong = argv.copy()
     wrong[wrong.index("--expected-revision") + 1] = "0" * 64
-    stale = subprocess.run(wrong, env=env, capture_output=True, text=True, timeout=30)
+    stale = subprocess.run(wrong, env=env, capture_output=True, text=True, timeout=30, check=False)
     assert stale.returncode == 3, stale.stderr
     assert snapshot(conn) == after
+
+def test_racing_responders_at_one_revision_commit_exactly_one_response(board):
+    """Two responders holding the same observed revision race on separate connections: the
+    IMMEDIATE transaction serialises them, so exactly one comment, receipt and archive land and
+    the loser is refused (its differing body is a conflict against the winner's receipt)."""
+    path, conn = board
+    revision = consumer_revision(conn)
+    start = threading.Barrier(2)
+    outcomes: dict[str, object] = {}
+
+    def responder(body):
+        try:
+            with kbc.connect_closing(path) as own:
+                start.wait(5)
+                outcomes[body] = kbr.respond_task(own, "t_one", "owner", body, revision)
+        except BaseException as exc:
+            outcomes[body] = exc
+
+    threads = [threading.Thread(target=responder, args=(body,)) for body in ("first", "second")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(15)
+    assert not any(thread.is_alive() for thread in threads)
+
+    winners = [body for body, out in outcomes.items() if isinstance(out, dict)]
+    losers = [out for out in outcomes.values() if not isinstance(out, dict)]
+    assert len(winners) == 1 and len(losers) == 1, outcomes
+    assert isinstance(losers[0], ValueError), losers[0]
+    assert conn.execute("SELECT status FROM tasks WHERE id='t_one'").fetchone()[0] == "archived"
+    assert [row[0] for row in conn.execute("SELECT body FROM task_comments")] == winners
+    assert conn.execute("SELECT body FROM task_response_receipts").fetchall()[0][0] == winners[0]
+    assert conn.execute("SELECT count(*) FROM task_response_receipts").fetchone()[0] == 1

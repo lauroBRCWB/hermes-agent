@@ -166,6 +166,8 @@ def respond_task(conn: sqlite3.Connection, task_id: str, author: str, body: str,
             "INSERT INTO task_comments(task_id, author, body, created_at) VALUES (?,?,?,?)",
             (task_id, author, body, int(time.time())),
         )
+        # sqlite3 types lastrowid as Optional; an executed INSERT always sets it.
+        comment_id = int(comment.lastrowid)  # ty: ignore[invalid-argument-type]
         kb._append_event(conn, task_id, "commented", {"author": author, "len": len(body)})
         kb._append_event(conn, task_id, "archived")
         archived_revision = task_decision_revision(conn, task_id)
@@ -173,7 +175,7 @@ def respond_task(conn: sqlite3.Connection, task_id: str, author: str, body: str,
             "INSERT INTO task_response_receipts "
             "(task_id, expected_revision, author, body, comment_id, archived_revision) "
             "VALUES (?,?,?,?,?,?)",
-            (task_id, expected_revision, author, body, int(comment.lastrowid), archived_revision),
+            (task_id, expected_revision, author, body, comment_id, archived_revision),
         )
         last_event_id = conn.execute(
             "SELECT max(id) FROM task_events WHERE task_id=?", (task_id,),
@@ -182,14 +184,14 @@ def respond_task(conn: sqlite3.Connection, task_id: str, author: str, body: str,
         workspace_path = conn.execute(
             "SELECT workspace_path FROM tasks WHERE id=?", (task_id,),
         ).fetchone()[0]
-        result = {"ok": True, "status": "archived", "comment_id": int(comment.lastrowid),
+        result = {"ok": True, "status": "archived", "comment_id": comment_id,
                   "revision": archived_revision, "replayed": False}
     # Match archive_task's post-commit workspace lifecycle. This helper owns
     # scratch containment, shared-use deferral and safe worktree handling; a
     # cleanup failure cannot undo or misreport a committed decision response.
     try:
         kb._cleanup_workspace(conn, task_id)
-    except Exception:
+    except Exception:  # health: allow BLE001 -- post-commit; logged with traceback, must not undo the response
         kb._log.exception("Post-archive workspace cleanup failed for task %s", task_id)
     else:
         try:
@@ -197,6 +199,6 @@ def respond_task(conn: sqlite3.Connection, task_id: str, author: str, body: str,
                 conn, task_id, expected_revision, archived_revision,
                 last_event_id, data_version, workspace_path,
             )
-        except Exception:
+        except Exception:  # health: allow BLE001 -- post-commit; logged with traceback, must not undo the response
             kb._log.exception("Post-archive receipt reconciliation failed for task %s", task_id)
     return result

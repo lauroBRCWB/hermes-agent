@@ -27,7 +27,7 @@ def board(tmp_path, monkeypatch):
 
 
 def response(conn):
-    return kb.respond_task(conn, "t_one", "owner", "Exact response", kb.task_decision_revision(conn, "t_one"))
+    return revision_module.respond_task(conn, "t_one", "owner", "Exact response", revision_module.task_decision_revision(conn, "t_one"))
 
 
 def aggregate(conn):
@@ -58,7 +58,7 @@ def test_managed_scratch_removed_only_after_commit(board, monkeypatch):
     assert [row[0] for row in conn.execute("SELECT kind FROM task_events ORDER BY id")] == ["commented", "archived"]
     before = aggregate(conn)
     expected = conn.execute("SELECT expected_revision FROM task_response_receipts").fetchone()[0]
-    assert kb.respond_task(conn, "t_one", "owner", "Exact response", expected)["replayed"]
+    assert revision_module.respond_task(conn, "t_one", "owner", "Exact response", expected)["replayed"]
     assert observed == ["archived"]
     assert aggregate(conn) == before
 
@@ -69,12 +69,12 @@ def test_stale_response_does_not_touch_disposable_workspace(board, monkeypatch):
     work.mkdir(parents=True)
     (work / "marker").write_text("disposable")
     conn.execute("UPDATE tasks SET workspace_kind='scratch',workspace_path=? WHERE id='t_one'", (str(work),))
-    stale = kb.task_decision_revision(conn, "t_one")
+    stale = revision_module.task_decision_revision(conn, "t_one")
     conn.execute("UPDATE tasks SET title='changed' WHERE id='t_one'")
     before = aggregate(conn)
     monkeypatch.setattr(kb, "_cleanup_workspace", lambda *_: pytest.fail("stale cleanup"))
     with pytest.raises(revision_module.StaleDecisionRevision):
-        kb.respond_task(conn, "t_one", "owner", "Exact response", stale)
+        revision_module.respond_task(conn, "t_one", "owner", "Exact response", stale)
     assert aggregate(conn) == before
     assert (work / "marker").read_text() == "disposable"
 
@@ -108,22 +108,22 @@ def test_shared_cleanup_deferral_keeps_exact_replay_receipt(board):
     conn.execute("UPDATE tasks SET workspace_kind='scratch',workspace_path=? WHERE id='t_one'", (str(work),))
     conn.execute("INSERT INTO tasks (id,title,status,created_at,workspace_kind,workspace_path) "
                  "VALUES ('t_other','Other','ready',1,'scratch',?)", (str(work),))
-    expected = kb.task_decision_revision(conn, "t_one")
-    first = kb.respond_task(conn, "t_one", "owner", "Exact response", expected)
+    expected = revision_module.task_decision_revision(conn, "t_one")
+    first = revision_module.respond_task(conn, "t_one", "owner", "Exact response", expected)
     assert (work / "marker").read_text() == "disposable"
     assert [row[0] for row in conn.execute("SELECT kind FROM task_events WHERE task_id='t_one' ORDER BY id")] == [
         "commented", "archived", "workspace_cleanup_deferred_shared",
     ]
     before = aggregate(conn)
-    replay = kb.respond_task(conn, "t_one", "owner", "Exact response", expected)
+    replay = revision_module.respond_task(conn, "t_one", "owner", "Exact response", expected)
     assert replay == {**first, "replayed": True}
     assert aggregate(conn) == before
     assert conn.execute("SELECT count(*) FROM task_comments WHERE task_id='t_one'").fetchone()[0] == 1
-    assert first["revision"] == kb.task_decision_revision(conn, "t_one")
+    assert first["revision"] == revision_module.task_decision_revision(conn, "t_one")
     conn.execute("INSERT INTO task_events(task_id,kind,created_at) VALUES('t_one','independent',2)")
     after_external_change = aggregate(conn)
     with pytest.raises(revision_module.StaleDecisionRevision, match="intervening"):
-        kb.respond_task(conn, "t_one", "owner", "Exact response", expected)
+        revision_module.respond_task(conn, "t_one", "owner", "Exact response", expected)
     assert aggregate(conn) == after_external_change
 
 @pytest.mark.parametrize("timing", ["before_cleanup", "after_cleanup"])
@@ -135,7 +135,7 @@ def test_other_writer_between_core_commit_and_cleanup_receipt_stales_replay(boar
     conn.execute("UPDATE tasks SET workspace_kind='scratch',workspace_path=? WHERE id='t_one'", (str(work),))
     conn.execute("INSERT INTO tasks (id,title,status,created_at,workspace_kind,workspace_path) "
                  "VALUES ('t_other','Other','ready',1,'scratch',?)", (str(work),))
-    expected = kb.task_decision_revision(conn, "t_one")
+    expected = revision_module.task_decision_revision(conn, "t_one")
     original = kb._cleanup_workspace
     writer_go = threading.Event()
     writer_done = threading.Event()
@@ -167,7 +167,7 @@ def test_other_writer_between_core_commit_and_cleanup_receipt_stales_replay(boar
 
     monkeypatch.setattr(kb, "_cleanup_workspace", cleanup)
     try:
-        first = kb.respond_task(conn, "t_one", "owner", "Exact response", expected)
+        first = revision_module.respond_task(conn, "t_one", "owner", "Exact response", expected)
     finally:
         writer_go.set()
         worker.join(12)
@@ -177,7 +177,7 @@ def test_other_writer_between_core_commit_and_cleanup_receipt_stales_replay(boar
     assert conn.execute("SELECT count(*) FROM task_events WHERE kind='workspace_cleanup_deferred_shared'").fetchone()[0] == 1
     before = aggregate(conn)
     with pytest.raises(revision_module.StaleDecisionRevision, match="intervening"):
-        kb.respond_task(conn, "t_one", "owner", "Exact response", expected)
+        revision_module.respond_task(conn, "t_one", "owner", "Exact response", expected)
     assert aggregate(conn) == before
 
 
@@ -191,7 +191,7 @@ def test_cleanup_failure_cannot_undo_committed_response(board, monkeypatch):
     assert conn.execute("SELECT count(*) FROM task_events").fetchone()[0] == 2
     assert conn.execute("SELECT count(*) FROM task_response_receipts").fetchone()[0] == 1
     expected = conn.execute("SELECT expected_revision FROM task_response_receipts").fetchone()[0]
-    assert kb.respond_task(conn, "t_one", "owner", "Exact response", expected)["replayed"]
+    assert revision_module.respond_task(conn, "t_one", "owner", "Exact response", expected)["replayed"]
 
 
 def _join(threads, release):
@@ -203,7 +203,7 @@ def _join(threads, release):
 
 def test_writer_commits_during_response_lock_wait_stales_revision(board):
     _, path, conn = board
-    expected = kb.task_decision_revision(conn, "t_one")
+    expected = revision_module.task_decision_revision(conn, "t_one")
     writer_holds = threading.Event()
     responder_attempted = threading.Event()
     release = threading.Event()
@@ -226,7 +226,7 @@ def test_writer_commits_during_response_lock_wait_stales_revision(board):
         try:
             with kbc.connect_closing(path) as other:
                 other.set_trace_callback(lambda sql: responder_attempted.set() if sql.upper().startswith("BEGIN IMMEDIATE") else None)
-                outcomes.append(kb.respond_task(other, "t_one", "owner", "Exact response", expected))
+                outcomes.append(revision_module.respond_task(other, "t_one", "owner", "Exact response", expected))
         except BaseException as exc:
             outcomes.append(exc)
         finally:
@@ -253,7 +253,7 @@ def test_writer_commits_during_response_lock_wait_stales_revision(board):
 
 def test_writer_cannot_interleave_once_response_owns_immediate_transaction(board, monkeypatch):
     _, path, conn = board
-    expected = kb.task_decision_revision(conn, "t_one")
+    expected = revision_module.task_decision_revision(conn, "t_one")
     response_holds = threading.Event()
     writer_attempted = threading.Event()
     release = threading.Event()
@@ -274,7 +274,7 @@ def test_writer_cannot_interleave_once_response_owns_immediate_transaction(board
     def responder():
         try:
             with kbc.connect_closing(path) as other:
-                outcomes.append(kb.respond_task(other, "t_one", "owner", "Exact response", expected))
+                outcomes.append(revision_module.respond_task(other, "t_one", "owner", "Exact response", expected))
         except BaseException as exc:
             failures.append(exc)
             response_holds.set()
