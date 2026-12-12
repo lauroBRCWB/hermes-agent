@@ -12,7 +12,7 @@ import dataclasses
 import shlex
 from typing import TYPE_CHECKING
 
-from hermes_state import SessionDB
+from persistence.conversation.sessions import sanitize_title
 
 if TYPE_CHECKING:
     from gateway.session import SessionSource
@@ -39,12 +39,11 @@ class GatewayPluginCommandContext:
         rotation: it finalizes the prior transcript, clears cached agents and
         session-scoped state, and creates the new routing entry.
         """
-        sanitized = SessionDB.sanitize_title(title)
+        sanitized = sanitize_title(title)  # raises ValueError when too long
         if not sanitized:
             raise ValueError("A story title is required.")
         entry = await self._runner.async_session_store.get_or_create_session(self._source)
-        session_db = getattr(self._runner, "_session_db", None)
-        if not entry or session_db is None or not await session_db.set_session_title(entry.session_id, sanitized):
+        if not entry or not await self._runner.persistence.aio.sessions.set_title(entry.session_id, sanitized):
             raise RuntimeError("Could not save the current story.")
         reset_event = dataclasses.replace(self._event, text="/new")
         await self._runner._handle_reset_command(reset_event)
